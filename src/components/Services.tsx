@@ -2,21 +2,32 @@ import React, { useState, useEffect } from 'react';
 import { Camera, FileText, Video, Palette, ArrowRight, ShieldCheck, Sparkles, CheckCircle2 } from 'lucide-react';
 import { AdminService, AdminServiceType } from '../types';
 import { ADMIN_SERVICES } from '../data/mockData';
-import { getAdminServices } from '../api/client';
+import { getAdminServices, IS_DEV, resolvePublicAsset } from '../api/client';
 
 interface ServicesProps {
   onSelectService: (service: AdminService) => void;
 }
 
 export const Services: React.FC<ServicesProps> = ({ onSelectService }) => {
-  const [services, setServices] = useState<AdminService[]>(ADMIN_SERVICES);
+  const [services, setServices] = useState<AdminService[]>(() => (IS_DEV ? ADMIN_SERVICES : []));
+  const [servicesError, setServicesError] = useState<string | null>(null);
 
   useEffect(() => {
     getAdminServices()
       .then(res => {
-        if (res && res.length > 0) setServices(res);
+        if (Array.isArray(res)) {
+          setServices(res);
+          setServicesError(null);
+        }
       })
-      .catch(err => console.warn('Services API fallback:', err));
+      .catch(err => {
+        if (IS_DEV) {
+          console.warn('Services API dev fallback:', err);
+          setServices(ADMIN_SERVICES);
+        } else {
+          setServicesError(err?.message || 'Unable to load campus services from the backend.');
+        }
+      });
   }, []);
   const getIcon = (iconName: string) => {
     switch (iconName) {
@@ -54,6 +65,11 @@ export const Services: React.FC<ServicesProps> = ({ onSelectService }) => {
         </div>
 
         {/* 4 SERVICES CARDS GRID */}
+        {servicesError && services.length === 0 ? (
+          <div className="rounded-2xl bg-[#0F141C] border border-red-500/30 p-6 text-center text-sm text-slate-300">
+            {servicesError}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
           {services.map((srv) => (
             <div
@@ -64,7 +80,7 @@ export const Services: React.FC<ServicesProps> = ({ onSelectService }) => {
               {/* TOP IMAGE & ICON */}
               <div className="relative h-44 w-full overflow-hidden bg-slate-900">
                 <img
-                  src={srv.imageUrl}
+                  src={resolvePublicAsset(srv.imageUrl)}
                   alt={srv.title}
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500 opacity-60"
                 />
@@ -115,6 +131,7 @@ export const Services: React.FC<ServicesProps> = ({ onSelectService }) => {
             </div>
           ))}
         </div>
+        )}
 
       </div>
     </section>

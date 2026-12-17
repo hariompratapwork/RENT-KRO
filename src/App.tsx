@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { TrustStats } from './components/TrustStats';
@@ -26,48 +26,102 @@ import { Sparkles } from 'lucide-react';
 
 
 import { MOCK_ITEMS, CAMPUSES } from './data/mockData';
-import { RentalItem, Campus, ItemCategory, RentalOrder, AdminService, ServiceRequest } from './types';
-import { getItems, getCampuses } from './api/client';
+import { RentalItem, Campus, ItemCategory, RentalOrder, AdminService, ServiceRequest, AuthUser } from './types';
+import {
+  IS_DEV,
+  getItems,
+  getCampuses,
+  getCurrentUser,
+  getStoredToken,
+  clearStoredTokens,
+  logoutStudent,
+  getFavorites,
+  toggleFavorite,
+} from './api/client';
 
 export function App() {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [currentCampus, setCurrentCampus] = useState<Campus>(CAMPUSES[0]); // Default: MU Rajkot
-  const [items, setItems] = useState<RentalItem[]>(MOCK_ITEMS);
+  const [items, setItems] = useState<RentalItem[]>(() => (IS_DEV ? MOCK_ITEMS : []));
   const [campuses, setCampuses] = useState<Campus[]>(CAMPUSES);
+  const [isLoadingItems, setIsLoadingItems] = useState<boolean>(true);
+  const [backendError, setBackendError] = useState<string | null>(null);
   
   // Search & Filter State
   const [selectedCategory, setSelectedCategory] = useState<ItemCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Fetch initial data from Django backend
+  const loadMarketplaceData = useCallback(async () => {
+    setIsLoadingItems(true);
+    setBackendError(null);
+    try {
+      const [serverItems, serverCampuses] = await Promise.all([getItems(), getCampuses()]);
+      setItems(Array.isArray(serverItems) ? serverItems : []);
+      if (Array.isArray(serverCampuses) && serverCampuses.length > 0) {
+        setCampuses(serverCampuses);
+      }
+    } catch (err: any) {
+      const message =
+        err?.message ||
+        'Unable to reach the RENTOZI API server. Please ensure the backend service is running.';
+      if (IS_DEV) {
+        console.warn('Backend unavailable in development mode; falling back to local mock catalog:', err);
+        setItems(MOCK_ITEMS);
+        setBackendError(null);
+      } else {
+        setItems([]);
+        setBackendError(message);
+      }
+    } finally {
+      setIsLoadingItems(false);
+    }
+  }, []);
+
+  // Hydrate authenticated user & fetch initial data from Django backend
   useEffect(() => {
     let isMounted = true;
-    Promise.all([getItems(), getCampuses()])
-      .then(([serverItems, serverCampuses]) => {
-        if (!isMounted) return;
-        if (serverItems && serverItems.length > 0) {
-          setItems(serverItems);
-        }
-        if (serverCampuses && serverCampuses.length > 0) {
-          setCampuses(serverCampuses);
+    if (getStoredToken()) {
+      getCurrentUser()
+        .then(user => {
+          if (isMounted) setCurrentUser(user);
+        })
+        .catch(() => {
+          clearStoredTokens();
+          if (isMounted) setCurrentUser(null);
+        });
+    }
+    loadMarketplaceData();
+    return () => {
+      isMounted = false;
+    };
+  }, [loadMarketplaceData]);
+
+  // Wishlist / Saved items synced with backend when signed in
+  const [savedItemIds, setSavedItemIds] = useState<string[]>(() => {
+    try {
+      const stored = localStorage.getItem('rentozi_saved_items');
+      return stored ? JSON.parse(stored) : (IS_DEV ? ['item-1', 'item-3'] : []);
+    } catch (e) {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    if (!currentUser) return;
+    let isMounted = true;
+    getFavorites()
+      .then(res => {
+        if (isMounted && Array.isArray(res?.savedItemIds)) {
+          setSavedItemIds(res.savedItemIds);
         }
       })
       .catch(err => {
-        console.warn('Backend initial fetch fallback:', err);
+        console.warn('Could not sync saved favorites:', err);
       });
     return () => {
       isMounted = false;
     };
-  }, []);
-
-  // Wishlist / Saved items in LocalStorage
-  const [savedItemIds, setSavedItemIds] = useState<string[]>(() => {
-    try {
-      const stored = localStorage.getItem('rentozi_saved_items');
-      return stored ? JSON.parse(stored) : ['item-1', 'item-3'];
-    } catch (e) {
-      return ['item-1', 'item-3'];
-    }
-  });
+  }, [currentUser]);
 
   useEffect(() => {
     try {
@@ -113,14 +167,24 @@ export function App() {
   };
 
   // Toggle favorite / saved
-  const handleToggleSave = (itemId: string, e: React.MouseEvent) => {
+  const handleToggleSave = async (itemId: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (currentUser) {
+      try {
+        const res = await toggleFavorite(itemId);
+        setSavedItemIds(res.savedItemIds);
+        showToast(res.saved ? 'Item saved to your wishlist' : 'Item removed from saved wishlist');
+      } catch (err: any) {
+        showToast(err?.message || 'Could not update saved items.');
+      }
+      return;
+    }
     if (savedItemIds.includes(itemId)) {
       setSavedItemIds(savedItemIds.filter(id => id !== itemId));
       showToast('Item removed from saved wishlist');
     } else {
       setSavedItemIds([...savedItemIds, itemId]);
-      showToast('Item saved to your wishlist');
+      showToast('Item saved locally. Sign in to sync across devices.');
     }
   };
 
@@ -149,7 +213,7 @@ export function App() {
     setIsPaymentModalOpen(false);
     setActiveOrder(newOrder);
     setIsVerificationModalOpen(true);
-    showToast(`Payment confirmed received by owner! Pickup code: ${newOrder.pickupCode}`);
+    showToast(`Payment verified via Razorpay! Pickup code: ${newOrder.pickupCode}`);
   };
 
   const handleOrderUpdated = (updatedOrder: RentalOrder) => {
@@ -170,9 +234,25 @@ export function App() {
     showToast(`Direct request for ${req.serviceType} sent to Admin! We will email ${req.studentEmail}.`);
   };
 
-  // Auth Success Handler
-  const handleAuthSuccess = (email: string) => {
-    showToast(`Authenticated as ${email}! University .ac.in access granted.`);
+  // Auth Handlers
+  const handleAuthSuccess = (user: AuthUser) => {
+    setCurrentUser(user);
+    showToast(`Authenticated as ${user.email}! University .ac.in access granted.`);
+  };
+
+  const handleSignOut = async () => {
+    await logoutStudent();
+    setCurrentUser(null);
+    showToast('Signed out of RENTOZI.');
+  };
+
+  const handleRequireAuthForListing = () => {
+    if (!currentUser) {
+      showToast('Please sign in with your verified .ac.in account to list an item.');
+      setIsSignInModalOpen(true);
+      return;
+    }
+    setIsListItemModalOpen(true);
   };
 
   // Filtered items list calculation
@@ -198,10 +278,19 @@ export function App() {
       
       {/* HEADER */}
       <Header
-        onOpenListItemModal={() => setIsListItemModalOpen(true)}
+        currentUser={currentUser}
+        onOpenListItemModal={handleRequireAuthForListing}
         onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onOpenSignInModal={() => setIsSignInModalOpen(true)}
         onOpenRegisterModal={() => setIsRegisterModalOpen(true)}
+        onOpenOrdersHistory={() => {
+          if (activeOrder) {
+            setIsVerificationModalOpen(true);
+          } else {
+            showToast('No active rental order open yet. Select an item to view or start a booking.');
+          }
+        }}
+        onSignOut={handleSignOut}
         onNavigate={scrollToSection}
         currentCampus={currentCampus}
         onOpenCampusModal={() => setIsCampusModalOpen(true)}
@@ -232,7 +321,7 @@ export function App() {
             const found = items.find(i => i.id === productId);
             if (found) setSelectedItemForDetail(found);
           }}
-          onOpenListItemModal={() => setIsListItemModalOpen(true)}
+          onOpenListItemModal={handleRequireAuthForListing}
         />
 
         {/* SLIM HORIZONTAL TRUST STATISTICS STRIP */}
@@ -257,6 +346,9 @@ export function App() {
           selectedCategory={selectedCategory}
           onSelectCategory={setSelectedCategory}
           savedItemIds={savedItemIds}
+          isLoading={isLoadingItems}
+          backendError={backendError}
+          onRetry={loadMarketplaceData}
           onToggleSave={handleToggleSave}
           onSelectItem={(item) => setSelectedItemForDetail(item)}
         />

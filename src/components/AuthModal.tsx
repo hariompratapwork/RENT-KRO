@@ -1,19 +1,18 @@
 import React, { useState } from 'react';
 import { X, ShieldCheck, Mail, CheckCircle2, KeyRound, RefreshCw, ArrowRight } from 'lucide-react';
-import { Campus } from '../types';
+import { AuthUser, Campus } from '../types';
 import { sendOtp, verifyOtp } from '../api/client';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentCampus: Campus;
-  onAuthSuccess: (email: string) => void;
+  onAuthSuccess: (user: AuthUser) => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
-  currentCampus,
   onAuthSuccess,
 }) => {
   if (!isOpen) return null;
@@ -21,7 +20,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [email, setEmail] = useState('');
   const [emailError, setEmailError] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState(['4', '8', '2', '9']);
+  const [otpCode, setOtpCode] = useState(['', '', '', '', '', '']);
   const [isSending, setIsSending] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
   const [authComplete, setAuthComplete] = useState(false);
@@ -30,8 +29,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanEmail = email.trim().toLowerCase();
-    
-    // STRICT .ac.in VALIDATION
+
     if (!cleanEmail.endsWith('.ac.in')) {
       setEmailError('Only official university emails ending with .ac.in are allowed (e.g. student@marwadi.ac.in)');
       return;
@@ -41,10 +39,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setIsSending(true);
 
     try {
-      const res = await sendOtp(cleanEmail);
-      if (res.test_otp && res.test_otp.length === 4) {
-        setOtpCode(res.test_otp.split(''));
-      }
+      await sendOtp(cleanEmail);
+      setOtpCode(['', '', '', '', '', '']);
       setOtpSent(true);
     } catch (err: any) {
       setEmailError(err.message || 'Failed to send OTP. Please try again.');
@@ -55,26 +51,28 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    const fullCode = otpCode.join('');
+    if (fullCode.length < 6) {
+      setVerifyError('Please enter the 6-digit verification code sent to your email.');
+      return;
+    }
     setIsVerifying(true);
     setVerifyError('');
 
     try {
-      const fullCode = otpCode.join('');
-      await verifyOtp(email.trim().toLowerCase(), fullCode);
+      const res = await verifyOtp(email.trim().toLowerCase(), fullCode);
       setIsVerifying(false);
       setAuthComplete(true);
-      onAuthSuccess(email);
+      onAuthSuccess(res.user);
     } catch (err: any) {
       setIsVerifying(false);
-      setVerifyError(err.message || 'Invalid OTP code. Please try again.');
+      setVerifyError(err.message || 'Invalid or expired OTP code.');
     }
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md">
       <div className="relative w-full max-w-md bg-[#0F141C] border border-white/15 rounded-3xl shadow-glow-lg overflow-hidden p-6 sm:p-8 space-y-6">
-        
-        {/* CLOSE BUTTON */}
         <button
           onClick={onClose}
           className="absolute top-4 right-4 p-2 rounded-full bg-white/5 border border-white/10 text-slate-300 hover:text-white cursor-pointer"
@@ -82,26 +80,24 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <X className="w-4 h-4" />
         </button>
 
-        {/* HEADER */}
         <div className="text-center space-y-2">
           <div className="w-12 h-12 rounded-2xl bg-brand-lime/10 border border-brand-lime/30 text-brand-lime flex items-center justify-center mx-auto shadow-glow">
             <span className="font-extrabold text-2xl">R</span>
           </div>
-          <h2 className="text-2xl font-extrabold text-white">University Sign In</h2>
+          <h2 className="text-2xl font-extrabold text-white">University Email OTP</h2>
           <p className="text-xs text-slate-400">
-            No password or registration required. Use your official <strong className="text-white font-mono">.ac.in</strong> email.
+            Verify ownership of your official <strong className="text-white font-mono">.ac.in</strong> email.
           </p>
         </div>
 
         {authComplete ? (
-          /* SUCCESS STATE */
           <div className="py-6 text-center space-y-3">
             <div className="w-14 h-14 rounded-full bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center justify-center mx-auto shadow-glow">
               <CheckCircle2 className="w-8 h-8" />
             </div>
             <h3 className="text-xl font-extrabold text-white">Authentication Verified!</h3>
             <p className="text-xs text-slate-300">
-              Welcome aboard <strong className="text-brand-lime">{email}</strong>. You can now rent gadgets, list items, and upload your University ID Card for verification.
+              Welcome aboard <strong className="text-brand-lime">{email}</strong>. You can now rent gadgets and list items.
             </p>
             <button
               onClick={onClose}
@@ -111,7 +107,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </button>
           </div>
         ) : !otpSent ? (
-          /* STEP 1: EMAIL ENTRY WITH STRICTIONS ON .ac.in */
           <form onSubmit={handleSendOtp} className="space-y-4">
             <div>
               <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">
@@ -144,42 +139,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="p-3 rounded-xl bg-white/5 border border-white/5 text-[11px] text-slate-400 flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>Restricted to verified university domain emails ending with .ac.in</span>
+              <span>6-digit single-use OTP delivered to your .ac.in inbox (expires in 10 min)</span>
             </div>
 
             <button
               type="submit"
-              className="w-full py-3.5 rounded-xl bg-brand-lime text-black font-extrabold text-xs shadow-glow hover:bg-brand-limeHover transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95"
+              disabled={isSending}
+              className="w-full py-3.5 rounded-xl bg-brand-lime text-black font-extrabold text-xs shadow-glow hover:bg-brand-limeHover transition-all cursor-pointer flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
             >
-              <span>Send 4-Digit OTP Code</span>
+              <span>{isSending ? 'Sending...' : 'Send 6-Digit OTP Code'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
         ) : (
-          /* STEP 2: 4-DIGIT OTP VERIFICATION ENTRY */
           <form onSubmit={handleVerifyOtp} className="space-y-5">
             <div className="text-center space-y-1">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-lime/10 text-brand-lime text-xs font-mono font-bold">
                 <KeyRound className="w-3.5 h-3.5" />
                 <span>OTP Sent to {email}</span>
               </div>
-              <p className="text-[11px] text-slate-400">Enter the 4-digit verification code sent to your inbox:</p>
+              <p className="text-[11px] text-slate-400">Enter the 6-digit verification code sent to your inbox:</p>
             </div>
 
-            {/* 4-DIGIT OTP CODE INPUT BOXES */}
-            <div className="flex justify-center gap-3">
+            <div className="flex justify-center gap-2">
               {otpCode.map((digit, idx) => (
                 <input
                   key={idx}
                   type="text"
                   maxLength={1}
+                  inputMode="numeric"
                   value={digit}
                   onChange={(e) => {
                     const newOtp = [...otpCode];
-                    newOtp[idx] = e.target.value;
+                    newOtp[idx] = e.target.value.replace(/\D/g, '');
                     setOtpCode(newOtp);
                   }}
-                  className="w-12 h-14 rounded-2xl bg-black/60 border-2 border-brand-lime/50 text-center font-mono font-extrabold text-xl text-brand-lime shadow-glow focus:outline-none focus:border-brand-lime"
+                  className="w-11 h-13 rounded-2xl bg-black/60 border-2 border-brand-lime/50 text-center font-mono font-extrabold text-lg text-brand-lime shadow-glow focus:outline-none focus:border-brand-lime"
+                  style={{ height: '3.25rem' }}
                 />
               ))}
             </div>
@@ -194,10 +190,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setOtpCode(['4', '8', '2', '9'])}
-                className="text-brand-lime hover:underline flex items-center gap-1 cursor-pointer font-semibold"
+                onClick={handleSendOtp}
+                disabled={isSending}
+                className="text-brand-lime hover:underline flex items-center gap-1 cursor-pointer font-semibold disabled:opacity-50"
               >
-                <RefreshCw className="w-3 h-3" /> Resend OTP
+                <RefreshCw className={`w-3 h-3 ${isSending ? 'animate-spin' : ''}`} /> Resend OTP
               </button>
             </div>
 
@@ -221,7 +218,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             </button>
           </form>
         )}
-
       </div>
     </div>
   );

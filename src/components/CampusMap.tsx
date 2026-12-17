@@ -1,5 +1,6 @@
 import React from 'react';
 import { MapPin, Navigation } from 'lucide-react';
+import { resolvePublicAsset } from '../api/client';
 
 interface CampusMapProps {
   onSelectProduct?: (productId: string) => void;
@@ -136,7 +137,7 @@ export const CampusMap: React.FC<CampusMapProps> = ({ onSelectProduct }) => {
           {/* HD Transparent Product Image */}
           <div className="w-36 sm:w-48 lg:w-56 h-24 sm:h-32 flex items-center justify-center relative z-10 transition-transform duration-300 group-hover:scale-105">
             <img
-              src="/laptop.png"
+              src={resolvePublicAsset('/laptop.png')}
               alt="MacBook Air"
               className="max-w-full max-h-full object-contain filter drop-shadow-[0_20px_25px_rgba(0,0,0,0.95)]"
             />
@@ -170,7 +171,7 @@ export const CampusMap: React.FC<CampusMapProps> = ({ onSelectProduct }) => {
           {/* HD Transparent Product Image */}
           <div className="w-24 sm:w-28 lg:w-32 h-24 sm:h-28 flex items-center justify-center relative z-10 transition-transform duration-300 group-hover:scale-105">
             <img
-              src="/instax-camera.png"
+              src={resolvePublicAsset('/instax-camera.png')}
               alt="Instant Camera"
               className="max-w-full max-h-full object-contain filter drop-shadow-[0_20px_25px_rgba(0,0,0,0.95)]"
             />
@@ -204,7 +205,7 @@ export const CampusMap: React.FC<CampusMapProps> = ({ onSelectProduct }) => {
           {/* HD Transparent Product Image */}
           <div className="w-28 sm:w-32 lg:w-36 h-20 sm:h-24 flex items-center justify-center relative z-10 transition-transform duration-300 group-hover:scale-105">
             <img
-              src="/game-controller.png"
+              src={resolvePublicAsset('/game-controller.png')}
               alt="Controller"
               className="max-w-full max-h-full object-contain filter drop-shadow-[0_20px_25px_rgba(0,0,0,0.95)]"
             />

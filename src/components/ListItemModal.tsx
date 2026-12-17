@@ -47,6 +47,8 @@ export const ListItemModal: React.FC<ListItemModalProps> = ({
   const [imageUrl, setImageUrl] = useState<string>(sampleImages[0].url);
   const [customUrl, setCustomUrl] = useState('');
   const [success, setSuccess] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [isAiEstimating, setIsAiEstimating] = useState(false);
 
   const handleAiPriceAssist = () => {
@@ -105,48 +107,43 @@ export const ListItemModal: React.FC<ListItemModalProps> = ({
     }, 500);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim() || isSubmitting) return;
 
-    const newItem: RentalItem = {
-      id: `user-item-${Date.now()}`,
+    setSubmitError(null);
+    setIsSubmitting(true);
+
+    const newItem: Partial<RentalItem> = {
       title: title.trim(),
       category,
       pricePerDay: Number(pricePerDay) || 100,
       securityDeposit: Number(securityDeposit) || 500,
-      rating: 5.0,
-      reviewCount: 1,
       location: `${location} (${currentCampus.shortName})`,
       campus: currentCampus.name,
       imageUrl: customUrl.trim() ? customUrl.trim() : imageUrl,
       condition,
-      isPopular: false,
       availableNow: true,
-      ownerUpiId: ownerUpiId.trim() || `${(ownerName || 'student').toLowerCase().replace(/[^a-z0-9]/g, '')}@upi`,
-      ownerUpiQrUrl: ownerUpiQrUrl.trim(),
       description: description || 'Great condition item available for quick rental on campus.',
       highlights: ['Verified student listing', 'Pick up directly on campus', 'Sanitized & tested'],
       includedItems: [title.trim(), 'Protective case / Charger'],
-      owner: {
-        id: `owner-${Date.now()}`,
-        name: ownerName.trim() || 'Student Host',
-        avatar: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
-        campus: currentCampus.name,
-        hostelOrDept: ownerDept || 'Student',
-        rating: 5.0,
-        rentalsCompleted: 1,
-        verifiedStudent: true,
-        joinYear: '2024',
-      },
-      reviews: []
     };
 
-    // Persist to backend database and frontend state
-    createItem(newItem).catch(err => console.warn('Could not persist item to backend:', err));
-
-    onItemAdded(newItem);
-    setSuccess(true);
+    try {
+      const savedItem = await createItem(newItem);
+      onItemAdded({
+        ...savedItem,
+        ownerUpiId: ownerUpiId.trim() || savedItem.ownerUpiId,
+        ownerUpiQrUrl: ownerUpiQrUrl.trim() || savedItem.ownerUpiQrUrl,
+      });
+      setSuccess(true);
+    } catch (err: any) {
+      setSubmitError(
+        err?.message || 'Could not publish your listing. Please make sure you are signed in and the backend is running.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -418,11 +415,18 @@ export const ListItemModal: React.FC<ListItemModalProps> = ({
                   </div>
                 </div>
 
+                {submitError && (
+                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300">
+                    {submitError}
+                  </div>
+                )}
+
                 <button
                   type="submit"
-                  className="w-full py-3.5 px-6 rounded-xl bg-brand-lime text-black font-extrabold text-sm shadow-glow hover:bg-brand-limeHover cursor-pointer transition-all active:scale-95"
+                  disabled={isSubmitting}
+                  className="w-full py-3.5 px-6 rounded-xl bg-brand-lime text-black font-extrabold text-sm shadow-glow hover:bg-brand-limeHover cursor-pointer transition-all active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Publish Listing Immediately
+                  {isSubmitting ? 'Publishing Listing...' : 'Publish Listing Immediately'}
                 </button>
 
               </div>

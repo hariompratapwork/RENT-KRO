@@ -1,27 +1,33 @@
 import React, { useState } from 'react';
-import { Menu, X, MapPin, ChevronDown, Plus, LogIn, UserPlus } from 'lucide-react';
-import { Campus } from '../types';
+import { Menu, X, MapPin, ChevronDown, Plus, LogIn, UserPlus, History, LogOut, User } from 'lucide-react';
+import { AuthUser, Campus } from '../types';
 
 interface HeaderProps {
+  currentUser: AuthUser | null;
   onOpenListItemModal: () => void;
   onOpenAuthModal: () => void;
   onOpenSignInModal: () => void;
   onOpenRegisterModal: () => void;
+  onOpenOrdersHistory: () => void;
+  onSignOut: () => void;
   onNavigate: (sectionId: string) => void;
   currentCampus?: Campus;
   onOpenCampusModal?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
+  currentUser,
   onOpenListItemModal,
-  onOpenAuthModal,
   onOpenSignInModal,
   onOpenRegisterModal,
+  onOpenOrdersHistory,
+  onSignOut,
   onNavigate,
   currentCampus,
   onOpenCampusModal,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'explore' | 'how-it-works' | 'campus-map'>('explore');
 
   const handleNavClick = (tab: 'explore' | 'how-it-works' | 'campus-map', targetId: string) => {
@@ -30,13 +36,21 @@ export const Header: React.FC<HeaderProps> = ({
     setMobileMenuOpen(false);
   };
 
+  const userInitials = currentUser?.name
+    ? currentUser.name
+        .split(' ')
+        .map((p) => p[0])
+        .join('')
+        .slice(0, 2)
+        .toUpperCase()
+    : 'ST';
+
   return (
     <header className="sticky top-0 z-40 w-full backdrop-blur-xl bg-[#050708]/90 border-b border-[#24313C] transition-all">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex items-center justify-between h-20 gap-4">
-          
           {/* LEFT: RENTOZI Logo & Campus Borrow Club subtitle */}
-          <button 
+          <button
             onClick={() => handleNavClick('explore', 'hero')}
             className="flex items-center gap-3.5 text-left group cursor-pointer shrink-0"
           >
@@ -58,14 +72,12 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           </button>
 
-          {/* CENTER: Navigation Links (Explore, How it works, Campus map) */}
+          {/* CENTER: Navigation Links */}
           <nav className="hidden lg:flex items-center gap-8">
             <button
               onClick={() => handleNavClick('explore', 'hero')}
               className={`text-sm font-semibold transition-colors cursor-pointer relative py-2 ${
-                activeTab === 'explore'
-                  ? 'text-[#F5F7FA]'
-                  : 'text-[#94A3B8] hover:text-[#F5F7FA]'
+                activeTab === 'explore' ? 'text-[#F5F7FA]' : 'text-[#94A3B8] hover:text-[#F5F7FA]'
               }`}
             >
               <span>Explore</span>
@@ -77,9 +89,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={() => handleNavClick('how-it-works', 'how-it-works')}
               className={`text-sm font-semibold transition-colors cursor-pointer relative py-2 ${
-                activeTab === 'how-it-works'
-                  ? 'text-[#F5F7FA]'
-                  : 'text-[#94A3B8] hover:text-[#F5F7FA]'
+                activeTab === 'how-it-works' ? 'text-[#F5F7FA]' : 'text-[#94A3B8] hover:text-[#F5F7FA]'
               }`}
             >
               <span>How it works</span>
@@ -91,9 +101,7 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               onClick={() => handleNavClick('campus-map', 'hero')}
               className={`text-sm font-semibold transition-colors cursor-pointer relative py-2 ${
-                activeTab === 'campus-map'
-                  ? 'text-[#F5F7FA]'
-                  : 'text-[#94A3B8] hover:text-[#F5F7FA]'
+                activeTab === 'campus-map' ? 'text-[#F5F7FA]' : 'text-[#94A3B8] hover:text-[#F5F7FA]'
               }`}
             >
               <span>Campus map</span>
@@ -103,9 +111,8 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </nav>
 
-          {/* RIGHT: Campus Selector & + Lend an item button */}
+          {/* RIGHT: Campus Selector & Auth / Profile Controls */}
           <div className="hidden md:flex items-center gap-3.5">
-            {/* Campus Selector Pill with Verification status */}
             {onOpenCampusModal && (
               <button
                 type="button"
@@ -130,24 +137,77 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             )}
 
+            {currentUser ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setProfileMenuOpen((v) => !v)}
+                  className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#0B1014] border border-[#24313C] hover:border-[#C8FF00]/50 transition-all cursor-pointer"
+                >
+                  <div className="w-7 h-7 rounded-lg bg-[#C8FF00] text-black font-extrabold text-xs flex items-center justify-center">
+                    {userInitials}
+                  </div>
+                  <div className="text-left leading-tight">
+                    <span className="text-xs font-bold text-[#F5F7FA] block max-w-[110px] truncate">
+                      {currentUser.name}
+                    </span>
+                    <span className="text-[10px] text-[#C8FF00] font-semibold">
+                      {currentUser.verifiedStudent ? 'Verified .ac.in' : 'Pending OTP'}
+                    </span>
+                  </div>
+                  <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8]" />
+                </button>
 
-            {/* Sign In button */}
-            <button
-              onClick={onOpenSignInModal}
-              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-sm border border-[#24313C] text-[#F5F7FA] hover:border-[#C8FF00]/50 hover:text-[#C8FF00] transition-all cursor-pointer active:scale-95"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Sign In</span>
-            </button>
+                {profileMenuOpen && (
+                  <div className="absolute right-0 mt-2 w-56 rounded-2xl bg-[#0F141C] border border-[#24313C] shadow-2xl p-2 space-y-1 z-50">
+                    <div className="px-3 py-2 border-b border-white/10">
+                      <p className="text-xs font-bold text-white truncate">{currentUser.name}</p>
+                      <p className="text-[10px] text-slate-400 truncate font-mono">{currentUser.email}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onOpenOrdersHistory();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-200 hover:bg-white/5 hover:text-[#C8FF00] cursor-pointer text-left"
+                    >
+                      <History className="w-4 h-4" />
+                      <span>My Rental History & Requests</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onSignOut();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-rose-400 hover:bg-rose-500/10 cursor-pointer text-left"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <>
+                <button
+                  onClick={onOpenSignInModal}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-semibold text-sm border border-[#24313C] text-[#F5F7FA] hover:border-[#C8FF00]/50 hover:text-[#C8FF00] transition-all cursor-pointer active:scale-95"
+                >
+                  <LogIn className="w-4 h-4" />
+                  <span>Sign In</span>
+                </button>
 
-            {/* Register button */}
-            <button
-              onClick={onOpenRegisterModal}
-              className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-sm bg-[#C8FF00]/10 border border-[#C8FF00]/40 text-[#C8FF00] hover:bg-[#C8FF00]/20 transition-all cursor-pointer active:scale-95"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Register</span>
-            </button>
+                <button
+                  onClick={onOpenRegisterModal}
+                  className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl font-bold text-sm bg-[#C8FF00]/10 border border-[#C8FF00]/40 text-[#C8FF00] hover:bg-[#C8FF00]/20 transition-all cursor-pointer active:scale-95"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  <span>Register</span>
+                </button>
+              </>
+            )}
           </div>
 
           {/* Mobile Menu Toggle Button */}
@@ -167,7 +227,6 @@ export const Header: React.FC<HeaderProps> = ({
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
           </div>
-
         </div>
       </div>
 
@@ -177,7 +236,10 @@ export const Header: React.FC<HeaderProps> = ({
           {onOpenCampusModal && (
             <button
               type="button"
-              onClick={() => { setMobileMenuOpen(false); onOpenCampusModal(); }}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenCampusModal();
+              }}
               className="w-full flex items-center justify-between p-3 rounded-xl bg-[#0B1014] border border-[#24313C] text-left"
             >
               <div className="flex items-center gap-2.5">
@@ -197,60 +259,89 @@ export const Header: React.FC<HeaderProps> = ({
           )}
 
           <nav className="flex flex-col space-y-2 pt-2">
-            <button
-              onClick={() => handleNavClick('explore', 'hero')}
-              className="text-left text-sm font-semibold text-[#F5F7FA] py-2"
-            >
+            <button onClick={() => handleNavClick('explore', 'hero')} className="text-left text-sm font-semibold text-[#F5F7FA] py-2">
               Explore
             </button>
-            <button
-              onClick={() => handleNavClick('how-it-works', 'how-it-works')}
-              className="text-left text-sm font-medium text-[#94A3B8] py-2"
-            >
+            <button onClick={() => handleNavClick('how-it-works', 'how-it-works')} className="text-left text-sm font-medium text-[#94A3B8] py-2">
               How It Works
             </button>
-            <button
-              onClick={() => handleNavClick('campus-map', 'hero')}
-              className="text-left text-sm font-medium text-[#94A3B8] py-2"
-            >
+            <button onClick={() => handleNavClick('campus-map', 'hero')} className="text-left text-sm font-medium text-[#94A3B8] py-2">
               Campus Map
             </button>
-            <button
-              onClick={() => { setMobileMenuOpen(false); onNavigate('rentals'); }}
-              className="text-left text-sm font-medium text-[#94A3B8] py-2"
-            >
+            <button onClick={() => { setMobileMenuOpen(false); onNavigate('rentals'); }} className="text-left text-sm font-medium text-[#94A3B8] py-2">
               Popular Rentals
             </button>
-            <button
-              onClick={() => { setMobileMenuOpen(false); onNavigate('services'); }}
-              className="text-left text-sm font-medium text-[#C8FF00] py-2"
-            >
+            <button onClick={() => { setMobileMenuOpen(false); onNavigate('services'); }} className="text-left text-sm font-medium text-[#C8FF00] py-2">
               Admin Services
             </button>
           </nav>
 
           <div className="pt-2 flex flex-col gap-2.5">
             <button
-              onClick={() => { setMobileMenuOpen(false); onOpenListItemModal(); }}
+              onClick={() => {
+                setMobileMenuOpen(false);
+                onOpenListItemModal();
+              }}
               className="w-full py-3 rounded-xl font-bold text-sm bg-[#C8FF00] text-black text-center flex items-center justify-center gap-1.5"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
               <span>Lend an item</span>
             </button>
-            <button
-              onClick={() => { setMobileMenuOpen(false); onOpenSignInModal(); }}
-              className="w-full py-2.5 rounded-xl font-semibold text-sm border border-[#24313C] text-[#F5F7FA] text-center flex items-center justify-center gap-1.5 hover:border-[#C8FF00]/50 hover:text-[#C8FF00] transition-colors"
-            >
-              <LogIn className="w-4 h-4" />
-              Sign In
-            </button>
-            <button
-              onClick={() => { setMobileMenuOpen(false); onOpenRegisterModal(); }}
-              className="w-full py-2.5 rounded-xl font-bold text-sm bg-[#C8FF00]/10 border border-[#C8FF00]/40 text-[#C8FF00] text-center flex items-center justify-center gap-1.5 hover:bg-[#C8FF00]/20 transition-colors"
-            >
-              <UserPlus className="w-4 h-4" />
-              Register
-            </button>
+
+            {currentUser ? (
+              <>
+                <div className="p-3 rounded-xl bg-[#0B1014] border border-[#24313C] flex items-center gap-2.5">
+                  <User className="w-4 h-4 text-[#C8FF00]" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-white truncate">{currentUser.name}</p>
+                    <p className="text-[10px] text-slate-400 truncate font-mono">{currentUser.email}</p>
+                  </div>
+                </div>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenOrdersHistory();
+                  }}
+                  className="w-full py-2.5 rounded-xl font-semibold text-sm border border-[#24313C] text-[#F5F7FA] flex items-center justify-center gap-1.5"
+                >
+                  <History className="w-4 h-4 text-[#C8FF00]" />
+                  <span>My Rental History</span>
+                </button>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onSignOut();
+                  }}
+                  className="w-full py-2.5 rounded-xl font-semibold text-sm border border-rose-500/40 text-rose-400 flex items-center justify-center gap-1.5"
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenSignInModal();
+                  }}
+                  className="w-full py-2.5 rounded-xl font-semibold text-sm border border-[#24313C] text-[#F5F7FA] text-center flex items-center justify-center gap-1.5 hover:border-[#C8FF00]/50 hover:text-[#C8FF00] transition-colors"
+                >
+                  <LogIn className="w-4 h-4" />
+                  Sign In
+                </button>
+                <button
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenRegisterModal();
+                  }}
+                  className="w-full py-2.5 rounded-xl font-bold text-sm bg-[#C8FF00]/10 border border-[#C8FF00]/40 text-[#C8FF00] text-center flex items-center justify-center gap-1.5 hover:bg-[#C8FF00]/20 transition-colors"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Register
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}

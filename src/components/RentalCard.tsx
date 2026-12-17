@@ -1,6 +1,7 @@
 import React from 'react';
 import { Star, Heart, MapPin } from 'lucide-react';
 import { RentalItem } from '../types';
+import { resolvePublicAsset } from '../api/client';
 
 interface RentalCardProps {
   item: RentalItem;
@@ -23,7 +24,7 @@ export const RentalCard: React.FC<RentalCardProps> = ({
       {/* PRODUCT IMAGE */}
       <div className="relative h-48 w-full overflow-hidden bg-[#070A0D] flex items-center justify-center p-3">
         <img
-          src={item.imageUrl}
+          src={resolvePublicAsset(item.imageUrl)}
           alt={item.title}
           className="max-h-full max-w-full object-contain group-hover:scale-105 transition-transform duration-300"
         />

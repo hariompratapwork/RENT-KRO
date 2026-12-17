@@ -1,23 +1,30 @@
 import React, { useState } from 'react';
-import { 
-  X, 
-  ShieldCheck, 
-  QrCode, 
-  ArrowRight, 
-  CheckCircle2, 
-  Lock, 
-  Copy, 
-  UserCheck, 
-  Clock, 
+import {
+  X,
+  ShieldCheck,
+  CreditCard,
+  ArrowRight,
+  CheckCircle2,
+  Lock,
+  Clock,
   Info,
-  FileText,
-  Image as ImageIcon,
   AlertTriangle,
   RefreshCw,
-  AlertCircle
+  AlertCircle,
 } from 'lucide-react';
-import { RentalItem, RentalOrder } from '../types';
-import { createOrder, renterPaid, ownerConfirmPayment, ownerRejectPayment, reportProblem } from '../api/client';
+import { PaymentRecord, PaymentStatus, RentalItem, RentalOrder } from '../types';
+import {
+  createOrder,
+  createRazorpayOrder,
+  getPaymentDetail,
+  verifyRazorpayPayment,
+} from '../api/client';
+
+declare global {
+  interface Window {
+    Razorpay?: any;
+  }
+}
 
 interface PaymentModalProps {
   isOpen: boolean;
@@ -31,6 +38,40 @@ interface PaymentModalProps {
   renterEmail: string;
   renterCampus: string;
   onPaymentComplete: (newOrder: RentalOrder) => void;
+}
+
+function loadRazorpayCheckoutSdk(): Promise<boolean> {
+  if (typeof window !== 'undefined' && typeof window.Razorpay === 'function') {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.async = true;
+    script.onload = () => resolve(typeof window.Razorpay === 'function');
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
+function getPaymentStatusBadge(status?: PaymentStatus | string) {
+  switch (status) {
+    case 'CAPTURED':
+      return { label: 'CAPTURED', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' };
+    case 'AUTHORIZED':
+      return { label: 'AUTHORIZED', cls: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30' };
+    case 'FAILED':
+      return { label: 'FAILED', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' };
+    case 'REFUND_PENDING':
+      return { label: 'REFUND PENDING', cls: 'bg-purple-500/15 text-purple-300 border-purple-500/30' };
+    case 'PARTIALLY_REFUNDED':
+    case 'REFUNDED':
+      return { label: 'REFUNDED', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+    case 'DISPUTED':
+      return { label: 'DISPUTED', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' };
+    default:
+      return { label: 'PENDING', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
+  }
 }
 
 export const PaymentModal: React.FC<PaymentModalProps> = ({
@@ -48,229 +89,193 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 }) => {
   if (!isOpen || !item) return null;
 
-  // Step state: 'PAY_OWNER' | 'AWAITING_OWNER_CONFIRMATION'
-  const [step, setStep] = useState<'PAY_OWNER' | 'AWAITING_OWNER_CONFIRMATION'>('PAY_OWNER');
   const [createdOrder, setCreatedOrder] = useState<RentalOrder | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [copiedUpi, setCopiedUpi] = useState(false);
+  const [paymentRecord, setPaymentRecord] = useState<PaymentRecord | null>(null);
+  const [stage, setStage] = useState<'READY' | 'CREATING_ORDER' | 'AWAITING_CHECKOUT' | 'VERIFYING' | 'AUTHORIZED' | 'CAPTURED' | 'FAILED'>('READY');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  // Proof fields
-  const [upiReferenceNo, setUpiReferenceNo] = useState('');
-  const [paymentProofUrl, setPaymentProofUrl] = useState('');
-  const [disputeMessage, setDisputeMessage] = useState<string | null>(null);
-  const [showRejectInput, setShowRejectInput] = useState(false);
-  const [rejectReason, setRejectReason] = useState('Payment was not received in owner UPI bank account.');
+  // Server-calculated values are used once order/payment order returns from backend;
+  // initial UI estimate is display-only and never trusted by the server.
+  const estimatedRentalFee =
+    durationMode === 'HOURLY'
+      ? Math.max(1, Math.round((item.pricePerDay / 8) * durationValue))
+      : item.pricePerDay * durationValue;
+  const estimatedDeposit = item.securityDeposit;
 
-  // Calculations
-  const rentalFee = durationMode === 'HOURLY' 
-    ? Math.round((item.pricePerDay / 8) * durationValue) 
-    : item.pricePerDay * durationValue;
+  const displayRentalFee = paymentRecord?.rentalFeeInr ?? createdOrder?.payment?.rentalFee ?? estimatedRentalFee;
+  const displayPlatformFee = paymentRecord?.platformFeeInr ?? createdOrder?.payment?.platformFee ?? 0;
+  const displayDeposit = paymentRecord?.securityDepositInr ?? createdOrder?.payment?.securityDeposit ?? estimatedDeposit;
+  const displayTotal = paymentRecord?.amountInr ?? createdOrder?.payment?.totalPaid ?? (displayRentalFee + displayPlatformFee + displayDeposit);
+  const commissionRate = createdOrder?.commissionRate ?? 5;
+  const commissionAmount = paymentRecord?.commissionInr ?? createdOrder?.commissionAmount ?? Math.round((displayRentalFee * commissionRate) / 100);
 
-  const securityDeposit = item.securityDeposit;
+  const badge = getPaymentStatusBadge(paymentRecord?.status || createdOrder?.paymentStatus || 'PENDING');
 
-  // RENTO Configurable Commission (Strictly calculated on rental fee only, excluding refundable deposit)
-  const COMMISSION_RATE = 5.0; // 5%
-  const commissionAmount = Math.round((rentalFee * COMMISSION_RATE) / 100);
-
-  // Total payable directly to the gadget owner
-  const totalPayableToOwner = rentalFee + securityDeposit;
-
-  // Gadget Owner's Real UPI ID & QR Code
-  const ownerUpiId = item.ownerUpiId || item.owner?.upiId || `${item.owner.name.toLowerCase().replace(/[^a-z0-9]/g, '')}@oksbi`;
-  const ownerQrUrl = item.ownerUpiQrUrl || item.owner?.upiQrUrl || 
-    `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
-      `upi://pay?pa=${ownerUpiId}&pn=${encodeURIComponent(item.owner.name)}&am=${totalPayableToOwner}&cu=INR&tn=RENTO%20Rental%20${item.id}`
-    )}`;
-
-  // Step 1: Renter taps "I've Paid"
-  const handleRenterConfirmPaid = async () => {
-    setIsProcessing(true);
-    setDisputeMessage(null);
+  const handleStartRazorpayCheckout = async () => {
+    setErrorMessage(null);
+    setStage('CREATING_ORDER');
 
     try {
-      let currentOrder = createdOrder;
-      if (!currentOrder) {
-        currentOrder = await createOrder({
+      // 1. Ensure authoritative server RentalOrder exists (DB availability + server pricing)
+      let activeOrder = createdOrder;
+      if (!activeOrder) {
+        activeOrder = await createOrder({
           itemId: item.id,
-          renterName: renterName || 'Student Renter',
-          renterEmail: renterEmail || 'student@marwadi.ac.in',
-          renterCampus: renterCampus || item.campus,
           durationMode,
           durationValue,
           startDate,
           endDate,
-          paymentMethod: 'UPI_QR',
-          rentalFee,
-          platformFee: 0,
-          securityDeposit,
-          totalPaid: totalPayableToOwner,
-          commissionRate: COMMISSION_RATE,
-          commissionAmount,
-          ownerUpiId,
-          ownerUpiQrUrl: item.ownerUpiQrUrl || '',
+          paymentMethod: 'RAZORPAY',
         });
+        setCreatedOrder(activeOrder);
       }
 
-      // Mark renter paid confirmed with screenshot & UTR reference
-      try {
-        const confirmedRes = await renterPaid(currentOrder.orderId, {
-          paymentProofUrl: paymentProofUrl || undefined,
-          upiReferenceNo: upiReferenceNo || undefined,
-        });
-        setCreatedOrder(confirmedRes.order);
-      } catch (err) {
-        console.warn('Backend renterPaid error:', err);
-        setCreatedOrder({
-          ...currentOrder,
-          status: 'PAYMENT_PROOF_SUBMITTED',
-          renterPaidConfirmed: true,
-          renterPaidAt: new Date().toISOString(),
-          paymentProofUrl,
-          upiReferenceNo,
-        });
+      // 2. Ask backend to create the Razorpay Order using DB pricing (paise)
+      const gwOrderResp = await createRazorpayOrder(activeOrder.orderId);
+      setCreatedOrder(gwOrderResp.order);
+      setPaymentRecord(gwOrderResp.payment);
+
+      // 3. Load Razorpay Checkout SDK dynamically if needed
+      const sdkLoaded = await loadRazorpayCheckoutSdk();
+      if (!sdkLoaded || typeof window.Razorpay !== 'function') {
+        setStage('FAILED');
+        setErrorMessage('Razorpay Checkout script failed to load. Please check your network connection and retry.');
+        return;
       }
 
-      setIsProcessing(false);
-      setStep('AWAITING_OWNER_CONFIRMATION');
-    } catch (e) {
-      console.warn('Backend order creation failed, using local simulated state:', e);
-      // Fallback local order
-      const randomOrderNum = Math.floor(1000 + Math.random() * 9000);
-      const orderId = `CLP${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}${new Date().getDate()}-${randomOrderNum}`;
-      const pickupCode = `#${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+      setStage('AWAITING_CHECKOUT');
 
-      const localOrder: RentalOrder = {
-        orderId,
-        pickupCode,
-        qrPayload: JSON.stringify({ orderId, pickupCode, itemId: item.id, renterName }),
-        item,
-        renterName: renterName || 'Student Renter',
-        renterEmail: renterEmail || 'student@marwadi.ac.in',
-        renterCampus: renterCampus || item.campus,
-        durationMode,
-        durationValue,
-        startDate,
-        endDate,
-        pickupTime: 'Today, 4:00 PM - 5:00 PM',
-        pickupLocation: item.location,
-        status: 'PAYMENT_PROOF_SUBMITTED',
-        ownerUpiId,
-        renterPaidConfirmed: true,
-        renterPaidAt: new Date().toISOString(),
-        paymentProofUrl,
-        upiReferenceNo,
-        ownerPaymentConfirmed: false,
-        commissionRate: COMMISSION_RATE,
-        commissionAmount,
-        commissionStatus: 'UNPAID',
-        depositStatus: 'DEPOSIT_NOT_CONFIRMED',
-        payment: {
-          method: 'UPI_QR',
-          transactionId: `UPI_${Date.now()}`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          rentalFee,
-          platformFee: 0,
-          securityDeposit,
-          totalPaid: totalPayableToOwner,
-          ownerUpiId,
-          renterPaidConfirmed: true,
-          renterPaidAt: new Date().toISOString(),
-          commissionRate: COMMISSION_RATE,
-          commissionAmount,
-          commissionStatus: 'UNPAID',
-          depositStatus: 'DEPOSIT_NOT_CONFIRMED',
-        }
+      const options = {
+        key: gwOrderResp.razorpay.keyId,
+        amount: gwOrderResp.razorpay.amount,
+        currency: gwOrderResp.razorpay.currency,
+        name: gwOrderResp.razorpay.name || 'RENTOZI',
+        description: gwOrderResp.razorpay.description,
+        order_id: gwOrderResp.razorpay.orderId,
+        prefill: {
+          name: gwOrderResp.razorpay.prefill?.name || renterName,
+          email: gwOrderResp.razorpay.prefill?.email || renterEmail,
+        },
+        notes: {
+          rental_order_id: activeOrder.orderId,
+          campus: renterCampus || item.campus,
+          mode: gwOrderResp.razorpay.mode,
+        },
+        theme: { color: '#C8FF00' },
+        modal: {
+          ondismiss: () => {
+            setStage((prev) => (prev === 'AWAITING_CHECKOUT' ? 'READY' : prev));
+          },
+        },
+        handler: async (checkoutResult: {
+          razorpay_order_id: string;
+          razorpay_payment_id: string;
+          razorpay_signature: string;
+        }) => {
+          // Never mark success on client callback alone — verify signature & gateway status on Django backend
+          setStage('VERIFYING');
+          setErrorMessage(null);
+          try {
+            const verifyRes = await verifyRazorpayPayment({
+              razorpay_order_id: checkoutResult.razorpay_order_id,
+              razorpay_payment_id: checkoutResult.razorpay_payment_id,
+              razorpay_signature: checkoutResult.razorpay_signature,
+            });
+            setPaymentRecord(verifyRes.payment);
+            setCreatedOrder(verifyRes.order);
+
+            if (verifyRes.payment.status === 'CAPTURED') {
+              setStage('CAPTURED');
+              onPaymentComplete(verifyRes.order);
+            } else if (verifyRes.payment.status === 'AUTHORIZED') {
+              setStage('AUTHORIZED');
+            } else {
+              setStage('FAILED');
+              setErrorMessage(verifyRes.message || 'Payment was not captured by Razorpay.');
+            }
+          } catch (verifyErr: any) {
+            setStage('FAILED');
+            setErrorMessage(
+              verifyErr?.message || 'Backend payment signature verification failed. Order has not been marked paid.'
+            );
+          }
+        },
       };
 
-      setCreatedOrder(localOrder);
-      setIsProcessing(false);
-      setStep('AWAITING_OWNER_CONFIRMATION');
-    }
-  };
-
-  // Step 2: Owner taps "Payment Received"
-  const handleOwnerConfirmReceived = async () => {
-    if (!createdOrder) return;
-    setIsProcessing(true);
-
-    try {
-      const res = await ownerConfirmPayment(createdOrder.orderId);
-      setIsProcessing(false);
-      onPaymentComplete(res.order);
-    } catch (e) {
-      console.warn('Backend owner payment confirmation failed, falling back:', e);
-      const confirmedOrder: RentalOrder = {
-        ...createdOrder,
-        status: 'PAYMENT_CONFIRMED_BY_OWNER',
-        ownerPaymentConfirmed: true,
-        ownerPaymentConfirmedAt: new Date().toISOString(),
-      };
-      setIsProcessing(false);
-      onPaymentComplete(confirmedOrder);
-    }
-  };
-
-  // Step 2: Owner taps "Payment Not Received"
-  const handleOwnerReject = async () => {
-    if (!createdOrder) return;
-    setIsProcessing(true);
-
-    try {
-      const res = await ownerRejectPayment(createdOrder.orderId, rejectReason);
-      setCreatedOrder(res.order);
-      setDisputeMessage("Owner reported that payment was not received in their bank account.");
-      setShowRejectInput(false);
-    } catch (e) {
-      console.warn('Backend owner payment rejection failed, falling back:', e);
-      setCreatedOrder({
-        ...createdOrder,
-        status: 'PAYMENT_DISPUTED',
-        ownerPaymentRejected: true,
-        paymentDisputeReason: rejectReason,
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (failureEvt: any) => {
+        const desc =
+          failureEvt?.error?.description ||
+          failureEvt?.error?.reason ||
+          'Razorpay Test payment failed or was declined.';
+        setStage('FAILED');
+        setErrorMessage(desc);
       });
-      setDisputeMessage("Owner reported that payment was not received in their bank account.");
-      setShowRejectInput(false);
-    } finally {
-      setIsProcessing(false);
+      rzp.open();
+    } catch (err: any) {
+      setStage('FAILED');
+      setErrorMessage(
+        err?.message ||
+          'Unable to connect to the payment backend or Razorpay test configuration. Please retry.'
+      );
     }
   };
 
-  // Renter reports problem on dispute
-  const handleReportProblem = async () => {
-    if (!createdOrder) return;
-    setIsProcessing(true);
+  const handleRefreshPaymentStatus = async () => {
+    if (!paymentRecord?.id) return;
+    setErrorMessage(null);
     try {
-      await reportProblem(createdOrder.orderId, "Payment discrepancy reported by renter.", renterName);
-      setDisputeMessage("Your dispute has been logged with campus community moderators. We will verify transaction records.");
-    } catch (e) {
-      console.warn('Report problem error:', e);
-      setDisputeMessage("Your dispute has been recorded. Our campus community moderator will intervene.");
-    } finally {
-      setIsProcessing(false);
+      const latest = await getPaymentDetail(paymentRecord.id);
+      setPaymentRecord(latest);
+      if (latest.status === 'CAPTURED' && createdOrder) {
+        const updatedOrder: RentalOrder = {
+          ...createdOrder,
+          paymentStatus: 'CAPTURED',
+          status: createdOrder.status === 'AWAITING_PAYMENT' ? 'READY_FOR_PICKUP' : createdOrder.status,
+          latestPayment: latest,
+        };
+        setStage('CAPTURED');
+        onPaymentComplete(updatedOrder);
+      }
+    } catch (err: any) {
+      setErrorMessage(err?.message || 'Could not fetch latest payment status.');
     }
   };
+
+  const isBusy = stage === 'CREATING_ORDER' || stage === 'VERIFYING';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md overflow-y-auto">
-      <div className="relative w-full max-w-lg bg-[#0F141C] border border-white/15 rounded-3xl shadow-glow-lg overflow-hidden p-6 sm:p-8 space-y-6 max-h-[92vh] flex flex-col">
-        
+      <div className="relative w-full max-w-lg bg-[#0F141C] border border-white/15 rounded-3xl shadow-glow-lg overflow-hidden p-6 sm:p-8 space-y-5 max-h-[92vh] overflow-y-auto flex flex-col">
         {/* CLOSE BUTTON */}
         <button
           onClick={onClose}
-          className="absolute top-4 right-4 p-2 rounded-full bg-white/5 border border-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors"
+          disabled={isBusy}
+          className="absolute top-4 right-4 p-2 rounded-full bg-white/5 border border-white/10 text-slate-300 hover:text-white cursor-pointer transition-colors disabled:opacity-50"
         >
           <X className="w-4 h-4" />
         </button>
 
         {/* HEADER */}
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-2xl bg-[#C8FF00]/10 text-[#C8FF00] border border-[#C8FF00]/30">
-            <Lock className="w-5 h-5" />
+        <div className="flex items-center justify-between gap-3 pr-8">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-2xl bg-[#C8FF00]/10 text-[#C8FF00] border border-[#C8FF00]/30">
+              <Lock className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-xl font-extrabold text-white">Razorpay Checkout</h2>
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                  {paymentRecord?.mode === 'live' ? 'Live' : 'Test Mode'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">Server-verified rental & refundable deposit checkout</p>
+            </div>
           </div>
-          <div>
-            <h2 className="text-xl font-extrabold text-white">Direct Owner UPI Checkout</h2>
-            <p className="text-xs text-slate-400">Direct peer-to-peer campus payment</p>
-          </div>
+
+          <span className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase border ${badge.cls}`}>
+            {badge.label}
+          </span>
         </div>
 
         {/* ITEM & OWNER SUMMARY */}
@@ -283,7 +288,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="flex-1 min-w-0">
             <h3 className="text-sm font-bold text-white truncate">{item.title}</h3>
             <p className="text-xs text-slate-400">
-              {durationValue} {durationMode === 'HOURLY' ? 'Hours' : 'Days'} Rental • {item.location}
+              {durationValue} {durationMode === 'HOURLY' ? 'Hours' : 'Days'} • {startDate} to {endDate}
             </p>
             <div className="flex items-center gap-1.5 mt-1 text-[11px] text-slate-300">
               <span className="text-slate-400">Owner:</span>
@@ -294,319 +299,131 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           </div>
         </div>
 
-        {/* TRANSPARENT CHECKOUT BREAKDOWN */}
+        {/* AUTHORITATIVE CHECKOUT BREAKDOWN */}
         <div className="p-4 rounded-2xl bg-black/40 border border-white/10 space-y-2.5 text-xs">
           <div className="flex justify-between text-slate-300">
             <span>Rental Fee ({durationValue} {durationMode === 'HOURLY' ? 'hrs' : 'days'})</span>
-            <span className="font-semibold text-white">₹{rentalFee}</span>
+            <span className="font-semibold text-white">₹{displayRentalFee}</span>
           </div>
+
+          {displayPlatformFee > 0 && (
+            <div className="flex justify-between text-slate-300">
+              <span>Platform Service Fee</span>
+              <span className="font-semibold text-white">₹{displayPlatformFee}</span>
+            </div>
+          )}
 
           <div className="flex justify-between text-slate-300">
             <div>
               <span className="font-medium">Refundable Security Deposit</span>
-              <span className="block text-[10px] text-[#C8FF00]">Paid Directly to Owner • 100% Refundable</span>
+              <span className="block text-[10px] text-[#C8FF00]">Tracked separately • Refundable via Razorpay after return</span>
             </div>
-            <span className="font-semibold text-white">₹{securityDeposit}</span>
+            <span className="font-semibold text-white">₹{displayDeposit}</span>
           </div>
 
           <div className="pt-2 border-t border-white/5 flex justify-between text-slate-400 text-[11px]">
             <div className="flex items-center gap-1">
               <Info className="w-3 h-3 text-slate-400" />
-              <span>RENTO Platform Commission (5%)</span>
+              <span>Owner Platform Fee Record ({commissionRate}% on rental fee)</span>
             </div>
             <span className="text-slate-400">
-              ₹{commissionAmount} <span className="text-[10px] text-slate-500">(Due from Owner — Not added to total)</span>
+              ₹{commissionAmount} <span className="text-[10px] text-slate-500">(Excluded from deposit)</span>
             </span>
           </div>
 
           <div className="pt-3 border-t border-white/10 flex justify-between items-baseline font-extrabold text-base text-white">
             <div>
-              <span>Total Amount Payable Directly to Owner</span>
-              <span className="block text-[10px] font-normal text-slate-400">Rental fee + Refundable deposit</span>
+              <span>Total Payable via Razorpay</span>
+              <span className="block text-[10px] font-normal text-slate-400">
+                Server-computed using database rates & availability lock
+              </span>
             </div>
-            <span className="text-[#C8FF00] text-xl font-mono">₹{totalPayableToOwner}</span>
+            <span className="text-[#C8FF00] text-xl font-mono">₹{displayTotal}</span>
           </div>
         </div>
 
-        {/* STEP 1: SCAN AND PAY OWNER DIRECTLY */}
-        {step === 'PAY_OWNER' && (
-          <div className="space-y-4">
-            <div className="p-5 rounded-2xl bg-[#070A0D] border border-white/10 text-center space-y-3.5">
-              <div className="flex items-center justify-center gap-2">
-                <QrCode className="w-4 h-4 text-[#C8FF00]" />
-                <span className="text-xs font-bold text-white uppercase tracking-wider">
-                  Scan and pay the owner directly
-                </span>
-              </div>
-
-              {/* OWNER UPI QR CODE */}
-              <div className="w-48 h-48 bg-white p-3 rounded-2xl mx-auto flex items-center justify-center shadow-[0_0_24px_rgba(200,255,0,0.12)] border border-[#C8FF00]/40">
-                <img
-                  src={ownerQrUrl}
-                  alt={`UPI QR code for ${item.owner.name}`}
-                  className="w-full h-full object-contain"
-                />
-              </div>
-
-              {/* OWNER UPI ID & COPY BUTTON */}
-              <div className="space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">
-                  Owner UPI ID ({item.owner.name})
-                </span>
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/5 border border-white/10 text-xs font-mono text-[#C8FF00]">
-                  <span>{ownerUpiId}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(ownerUpiId);
-                      setCopiedUpi(true);
-                      setTimeout(() => setCopiedUpi(false), 2000);
-                    }}
-                    className="text-white hover:text-[#C8FF00] flex items-center gap-1 font-sans cursor-pointer transition-colors"
-                  >
-                    <Copy className="w-3 h-3" />
-                    <span className="text-[10px]">{copiedUpi ? 'Copied' : 'Copy'}</span>
-                  </button>
-                </div>
-              </div>
-
-              <p className="text-[11px] text-slate-400 max-w-xs mx-auto leading-relaxed">
-                Open GPay, PhonePe, Paytm or BHIM UPI, scan the QR code above and transfer exact <strong className="text-white">₹{totalPayableToOwner}</strong> directly to {item.owner.name}.
-              </p>
+        {/* AUTHORIZED AWAITING CAPTURE BANNER */}
+        {stage === 'AUTHORIZED' && (
+          <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-200 space-y-2.5 text-xs">
+            <div className="flex items-center gap-2 font-bold text-cyan-300">
+              <Clock className="w-4 h-4" />
+              <span>Payment Authorized — Awaiting Capture Confirmation</span>
             </div>
-
-            {/* PAYMENT PROOF INPUTS */}
-            <div className="p-4 rounded-2xl bg-white/5 border border-white/10 space-y-3 text-left">
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-[#C8FF00]" />
-                  <span>UPI Reference / UTR Number (Optional but recommended)</span>
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. 429810239102 (from UPI payment receipt)"
-                  value={upiReferenceNo}
-                  onChange={(e) => setUpiReferenceNo(e.target.value)}
-                  className="w-full p-2.5 rounded-xl bg-black/50 border border-white/10 text-xs text-white placeholder-slate-500 font-mono focus:outline-none focus:border-[#C8FF00]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-[10px] uppercase font-bold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                  <ImageIcon className="w-3.5 h-3.5 text-[#C8FF00]" />
-                  <span>Upload Payment Screenshot (Proof)</span>
-                </label>
-                <div className="flex items-center gap-3">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) {
-                        const reader = new FileReader();
-                        reader.onload = (event) => {
-                          setPaymentProofUrl(event.target?.result as string);
-                        };
-                        reader.readAsDataURL(file);
-                      }
-                    }}
-                    className="w-full text-xs text-slate-400 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:text-[11px] file:font-bold file:bg-[#C8FF00] file:text-black hover:file:bg-[#d6ff33] file:cursor-pointer"
-                  />
-                  {paymentProofUrl && (
-                    <img
-                      src={paymentProofUrl}
-                      alt="Proof Preview"
-                      className="w-10 h-10 rounded-lg object-cover border border-[#C8FF00] shrink-0"
-                    />
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* MANDATORY LEGAL NOTICE */}
-            <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-start gap-2.5 text-[11px] text-slate-300 leading-relaxed">
-              <ShieldCheck className="w-4 h-4 text-[#C8FF00] shrink-0 mt-0.5" />
-              <span>
-                <strong>Notice:</strong> Payments and deposit refunds are handled directly between the renter and owner. RENTO records confirmations but does not hold or transfer funds.
-              </span>
-            </div>
-
-            {/* RENTER "I'VE PAID" BUTTON */}
+            <p className="text-slate-300 leading-relaxed">
+              Razorpay reported status <code className="text-white">AUTHORIZED</code> for order{' '}
+              <span className="font-mono text-white">{createdOrder?.orderId}</span>. Handover remains locked until capture webhook confirmation completes.
+            </p>
             <button
               type="button"
-              onClick={handleRenterConfirmPaid}
-              disabled={isProcessing}
-              className="w-full py-4 px-6 rounded-2xl bg-[#C8FF00] text-black font-extrabold text-sm flex items-center justify-center gap-2 hover:bg-[#d6ff33] shadow-[0_0_24px_rgba(200,255,0,0.25)] transition-all duration-200 cursor-pointer disabled:opacity-50 active:scale-95"
+              onClick={handleRefreshPaymentStatus}
+              className="px-3.5 py-2 rounded-xl bg-cyan-500/20 border border-cyan-500/40 text-cyan-200 font-bold hover:bg-cyan-500/30 inline-flex items-center gap-1.5 cursor-pointer"
             >
-              {isProcessing ? (
-                <div className="flex items-center gap-2">
-                  <div className="w-4 h-4 rounded-full border-2 border-black border-t-transparent animate-spin"></div>
-                  <span>Recording Your Payment Proof...</span>
-                </div>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-4 h-4 fill-black" />
-                  <span>I've Paid ₹{totalPayableToOwner} Directly to Owner</span>
-                  <ArrowRight className="w-4 h-4 ml-1" />
-                </>
-              )}
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Check Captured Status</span>
             </button>
           </div>
         )}
 
-        {/* STEP 2: DUAL CONFIRMATION - AWAITING OWNER RECEIPT CONFIRMATION */}
-        {step === 'AWAITING_OWNER_CONFIRMATION' && (
-          <div className="space-y-4">
-            
-            {/* RENTER SUBMITTED STATUS BADGE */}
-            <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 space-y-2">
-              <div className="flex items-center gap-2">
-                <CheckCircle2 className="w-5 h-5 text-cyan-400" />
-                <h3 className="font-extrabold text-sm text-white">Payment Proof Submitted — Awaiting Owner Confirmation</h3>
-              </div>
-              <p className="text-xs text-slate-300">
-                You marked payment of <strong className="text-white font-mono">₹{totalPayableToOwner}</strong> sent to <strong className="text-cyan-400">{ownerUpiId}</strong>.
-              </p>
-              {(createdOrder?.upiReferenceNo || upiReferenceNo) && (
-                <div className="text-[11px] text-slate-300 font-mono">
-                  UTR / Reference: <span className="text-white">{createdOrder?.upiReferenceNo || upiReferenceNo}</span>
-                </div>
-              )}
-              {(createdOrder?.paymentProofUrl || paymentProofUrl) && (
-                <div className="flex items-center gap-2 pt-1">
-                  <span className="text-[10px] text-slate-400">Attached Proof:</span>
-                  <img
-                    src={createdOrder?.paymentProofUrl || paymentProofUrl}
-                    alt="Payment proof screenshot"
-                    className="w-12 h-12 rounded-lg object-cover border border-white/20"
-                  />
-                </div>
-              )}
+        {/* ERROR / FAILED PAYMENT BANNER */}
+        {errorMessage && (
+          <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-200 space-y-2 text-xs">
+            <div className="flex items-center gap-2 text-rose-300 font-bold">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{stage === 'FAILED' ? 'Payment Not Completed' : 'Notice'}</span>
             </div>
-
-            {/* PENDING OWNER CONFIRMATION NOTICE */}
-            <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-300 space-y-2">
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-amber-400 animate-spin" />
-                <span className="font-bold text-xs uppercase tracking-wider text-amber-300">
-                  Manual Owner Confirmation Required
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-300 leading-relaxed">
-                A QR payment made directly to an owner's personal UPI cannot be automatically verified by RENTO. Status will change to <strong>“Payment Confirmed by Owner”</strong> only when {item.owner.name} confirms receipt.
-              </p>
-            </div>
-
-            {/* DISPUTE DISPLAY IF PAYMENT WAS REJECTED */}
-            {(createdOrder?.status === 'PAYMENT_DISPUTED' || disputeMessage) && (
-              <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 space-y-3">
-                <div className="flex items-center gap-2 text-rose-400 font-bold text-sm">
-                  <AlertCircle className="w-5 h-5 shrink-0" />
-                  <span>Payment Disputed</span>
-                </div>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {createdOrder?.paymentDisputeReason || disputeMessage || "The owner reported that this payment was not received in their bank account."}
-                </p>
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setStep('PAY_OWNER')}
-                    className="flex-1 py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Re-upload Proof</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleReportProblem}
-                    disabled={isProcessing}
-                    className="flex-1 py-2 px-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 hover:bg-rose-500/30 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <AlertTriangle className="w-3.5 h-3.5" />
-                    <span>Report a Problem</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* OWNER PORTAL CONFIRMATION (DUAL CONFIRMATION CONTROLS) */}
-            <div className="p-4 rounded-2xl bg-[#070A0D] border border-[#C8FF00]/40 space-y-3.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <UserCheck className="w-4 h-4 text-[#C8FF00]" />
-                  <span className="text-xs font-bold text-white">Owner Receipt Portal ({item.owner.name})</span>
-                </div>
-                <span className="text-[10px] font-bold text-[#C8FF00] px-2 py-0.5 rounded-full bg-[#C8FF00]/10 border border-[#C8FF00]/30">
-                  Dual Confirmation
-                </span>
-              </div>
-
-              <p className="text-[11px] text-slate-400 leading-relaxed">
-                As the owner ({item.owner.name}), open your UPI app ({ownerUpiId}) and check if you received exact <strong className="text-white">₹{totalPayableToOwner}</strong>:
-              </p>
-
-              {/* TWO BUTTONS: PAYMENT RECEIVED vs PAYMENT NOT RECEIVED */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={handleOwnerConfirmReceived}
-                  disabled={isProcessing}
-                  className="py-3 px-4 rounded-xl bg-[#C8FF00] hover:bg-[#d6ff33] text-black font-extrabold text-xs shadow-glow flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
-                >
-                  {isProcessing ? (
-                    <div className="w-3.5 h-3.5 rounded-full border-2 border-black border-t-transparent animate-spin"></div>
-                  ) : (
-                    <>
-                      <CheckCircle2 className="w-4 h-4 fill-black" />
-                      <span>Payment Received</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShowRejectInput(!showRejectInput)}
-                  disabled={isProcessing}
-                  className="py-3 px-4 rounded-xl bg-transparent hover:bg-rose-500/10 border border-rose-500/40 text-rose-400 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
-                >
-                  <AlertCircle className="w-4 h-4" />
-                  <span>Payment Not Received</span>
-                </button>
-              </div>
-
-              {/* SHOW REJECT REASON INPUT IF TAPPED */}
-              {showRejectInput && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 space-y-2 mt-2">
-                  <label className="block text-[10px] uppercase font-bold text-rose-300">
-                    Reason for Payment Rejection:
-                  </label>
-                  <input
-                    type="text"
-                    value={rejectReason}
-                    onChange={(e) => setRejectReason(e.target.value)}
-                    placeholder="e.g. Transaction not found in bank statement"
-                    className="w-full p-2 rounded-lg bg-black/60 border border-rose-500/30 text-xs text-white placeholder-slate-500 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={handleOwnerReject}
-                    disabled={isProcessing}
-                    className="w-full py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs cursor-pointer transition-colors"
-                  >
-                    Confirm "Payment Not Received"
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* MANDATORY NOTICE */}
-            <div className="text-[10px] text-slate-400 text-center leading-relaxed">
-              RENTO records confirmations with timestamps but does not hold or transfer funds directly.
-            </div>
-
+            <p className="leading-relaxed">{errorMessage}</p>
           </div>
         )}
 
+        {/* POLICY NOTICE */}
+        <div className="p-3.5 rounded-xl bg-white/5 border border-white/10 flex items-start gap-2.5 text-[11px] text-slate-300 leading-relaxed">
+          <ShieldCheck className="w-4 h-4 text-[#C8FF00] shrink-0 mt-0.5" />
+          <span>
+            <strong>Payment & Deposit Policy:</strong> Final order amount is calculated on the Django server in paise. Signature & payment capture are verified server-side before pickup is unlocked. Seller split settlement (Razorpay Route) remains inactive pending provider approval.
+          </span>
+        </div>
+
+        {/* PRIMARY CHECKOUT CTA */}
+        <button
+          type="button"
+          onClick={handleStartRazorpayCheckout}
+          disabled={isBusy || stage === 'AUTHORIZED' || stage === 'CAPTURED'}
+          className="w-full py-4 px-6 rounded-2xl bg-[#C8FF00] text-black font-extrabold text-sm flex items-center justify-center gap-2 hover:bg-[#d6ff33] shadow-[0_0_24px_rgba(200,255,0,0.25)] transition-all duration-200 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95"
+        >
+          {stage === 'CREATING_ORDER' ? (
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded-full border-2 border-black border-t-transparent animate-spin" />
+              <span>Creating Server Order...</span>
+            </div>
+          ) : stage === 'VERIFYING' ? (
+            <div className="flex items-center gap-2">
+              <div className="w-4 h-4 rounded-full border-2 border-black border-t-transparent animate-spin" />
+              <span>Verifying Signature with Razorpay...</span>
+            </div>
+          ) : stage === 'FAILED' ? (
+            <>
+              <RefreshCw className="w-4 h-4" />
+              <span>Retry Razorpay Test Checkout (₹{displayTotal})</span>
+            </>
+          ) : stage === 'AWAITING_CHECKOUT' ? (
+            <>
+              <CreditCard className="w-4 h-4" />
+              <span>Re-open Razorpay Checkout (₹{displayTotal})</span>
+            </>
+          ) : (
+            <>
+              <CreditCard className="w-4 h-4" />
+              <span>Pay ₹{displayTotal} via Razorpay (Test Mode)</span>
+              <ArrowRight className="w-4 h-4 ml-1" />
+            </>
+          )}
+        </button>
+
+        {createdOrder && (
+          <div className="text-[10px] text-slate-400 text-center font-mono">
+            Order: {createdOrder.orderId} {paymentRecord?.razorpayOrderId ? `• Gateway Order: ${paymentRecord.razorpayOrderId}` : ''}
+          </div>
+        )}
       </div>
     </div>
   );

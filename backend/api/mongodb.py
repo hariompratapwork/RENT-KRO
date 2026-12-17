@@ -1,55 +1,39 @@
+"""
+Legacy MongoDB sync utility.
+PostgreSQL (production) / SQLite (local dev) via Django ORM is the single source of truth.
+This module is disabled by default and only used when explicitly invoked with ENABLE_LEGACY_MONGO_SYNC=True.
+"""
+
 import os
-from pymongo import MongoClient
-from dotenv import load_dotenv
 
-load_dotenv()
+ENABLE_LEGACY_MONGO_SYNC = os.getenv("ENABLE_LEGACY_MONGO_SYNC", "False").strip().lower() in ("1", "true", "yes")
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017/hiro_db")
-MONGO_DB_NAME = os.getenv("MONGO_DB_NAME", "hiro_db")
-
-_client = None
-_db = None
 
 def get_mongo_client():
-    global _client
-    if _client is None:
-        try:
-            _client = MongoClient(MONGO_URI, serverSelectionTimeoutMS=4000)
-        except Exception as e:
-            print(f"[MongoDB Warning] Could not connect to MongoDB at {MONGO_URI}: {e}")
-            return None
-    return _client
+    if not ENABLE_LEGACY_MONGO_SYNC:
+        return None
+    from pymongo import MongoClient
+
+    mongo_uri = os.getenv("MONGO_URI", "")
+    if not mongo_uri:
+        return None
+    return MongoClient(mongo_uri, serverSelectionTimeoutMS=4000)
+
 
 def get_mongo_db():
-    global _db
-    if _db is None:
-        client = get_mongo_client()
-        if client:
-            try:
-                _db = client[MONGO_DB_NAME]
-            except Exception as e:
-                print(f"[MongoDB Warning] Failed to select database {MONGO_DB_NAME}: {e}")
-                return None
-    return _db
+    client = get_mongo_client()
+    if not client:
+        return None
+    return client[os.getenv("MONGO_DB_NAME", "rentozi_db")]
 
-# Collection accessors
+
 def get_collection(name: str):
     db = get_mongo_db()
     if db is not None:
         return db[name]
     return None
 
+
 def sync_document(collection_name: str, doc_id: str, data: dict):
-    """
-    Upsert document into MongoDB collection by '_id' or 'id'
-    """
-    col = get_collection(collection_name)
-    if col is None:
-        return None
-    try:
-        data['_id'] = str(doc_id)
-        col.replace_one({'_id': str(doc_id)}, data, upsert=True)
-        return True
-    except Exception as e:
-        print(f"[MongoDB Warning] Error syncing to {collection_name}: {e}")
-        return False
+    """No-op unless ENABLE_LEGACY_MONGO_SYNC=True; SQL database is the single source of truth."""
+    return None

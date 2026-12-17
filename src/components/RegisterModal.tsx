@@ -1,10 +1,12 @@
 import React, { useState } from 'react';
 import { X, Mail, Lock, User, Hash, ArrowRight, Eye, EyeOff, CheckCircle2, ShieldCheck, KeyRound, RefreshCw } from 'lucide-react';
+import { AuthUser } from '../types';
+import { registerStudent, resendRegistrationOtp, verifyRegistrationEmail } from '../api/client';
 
 interface RegisterModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onAuthSuccess: (email: string) => void;
+  onAuthSuccess: (user: AuthUser) => void;
   onSwitchToSignIn: () => void;
 }
 
@@ -14,7 +16,7 @@ interface FormData {
   fullName: string;
   email: string;
   enrollmentNumber: string;
-  giaNumber: string;
+  grNumber: string;
   password: string;
   confirmPassword: string;
 }
@@ -23,7 +25,7 @@ interface FormErrors {
   fullName?: string;
   email?: string;
   enrollmentNumber?: string;
-  giaNumber?: string;
+  grNumber?: string;
   password?: string;
   confirmPassword?: string;
   general?: string;
@@ -42,7 +44,7 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     fullName: '',
     email: '',
     enrollmentNumber: '',
-    giaNumber: '',
+    grNumber: '',
     password: '',
     confirmPassword: '',
   });
@@ -51,11 +53,11 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
 
-  // OTP step
   const [otpDigits, setOtpDigits] = useState(['', '', '', '', '', '']);
   const [otpError, setOtpError] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
+  const [verifiedUser, setVerifiedUser] = useState<AuthUser | null>(null);
 
   const updateField = (field: keyof FormData, value: string) => {
     setForm((prev) => ({ ...prev, [field]: value }));
@@ -76,16 +78,12 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
       newErrors.email = 'Only official university emails ending with .ac.in are allowed.';
     }
 
-    if (!form.enrollmentNumber.trim()) {
-      newErrors.enrollmentNumber = 'Enrollment number is required.';
-    } else if (form.enrollmentNumber.trim().length < 4) {
-      newErrors.enrollmentNumber = 'Enter a valid enrollment number.';
+    if (!form.enrollmentNumber.trim() || form.enrollmentNumber.trim().length < 4) {
+      newErrors.enrollmentNumber = 'Enter a valid enrollment number (min 4 characters).';
     }
 
-    if (!form.giaNumber.trim()) {
-      newErrors.giaNumber = 'GIA number is required.';
-    } else if (form.giaNumber.trim().length < 3) {
-      newErrors.giaNumber = 'Enter a valid GIA number.';
+    if (!form.grNumber.trim() || form.grNumber.trim().length < 3) {
+      newErrors.grNumber = 'Enter a valid GR number (min 3 characters).';
     }
 
     if (!form.password) {
@@ -114,32 +112,16 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     setIsLoading(true);
     setErrors({});
     try {
-      const res = await fetch('/api/auth/register/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          full_name: form.fullName.trim(),
-          email: form.email.trim().toLowerCase(),
-          enrollment_number: form.enrollmentNumber.trim(),
-          gia_number: form.giaNumber.trim(),
-          password: form.password,
-        }),
+      await registerStudent({
+        full_name: form.fullName.trim(),
+        email: form.email.trim().toLowerCase(),
+        enrollment_number: form.enrollmentNumber.trim(),
+        gr_number: form.grNumber.trim(),
+        password: form.password,
       });
-      const data = await res.json();
-      if (!res.ok) {
-        const msg =
-          data.email?.[0] ||
-          data.enrollment_number?.[0] ||
-          data.gia_number?.[0] ||
-          data.error ||
-          data.detail ||
-          'Registration failed. Please check your details and try again.';
-        setErrors({ general: msg });
-        return;
-      }
       setStep('otp');
-    } catch {
-      setErrors({ general: 'Network error. Please check your connection and try again.' });
+    } catch (err: any) {
+      setErrors({ general: err.message || 'Registration failed. Please check your details.' });
     } finally {
       setIsLoading(false);
     }
@@ -151,17 +133,14 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     newDigits[idx] = value;
     setOtpDigits(newDigits);
     setOtpError('');
-    // Auto-focus next
     if (value && idx < 5) {
-      const next = document.getElementById(`reg-otp-${idx + 1}`);
-      next?.focus();
+      document.getElementById(`reg-otp-${idx + 1}`)?.focus();
     }
   };
 
   const handleOtpKeyDown = (idx: number, e: React.KeyboardEvent) => {
     if (e.key === 'Backspace' && !otpDigits[idx] && idx > 0) {
-      const prev = document.getElementById(`reg-otp-${idx - 1}`);
-      prev?.focus();
+      document.getElementById(`reg-otp-${idx - 1}`)?.focus();
     }
   };
 
@@ -175,23 +154,11 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     setIsVerifying(true);
     setOtpError('');
     try {
-      const res = await fetch('/api/auth/verify-email/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: form.email.trim().toLowerCase(), otp: code }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setOtpError(data.error || data.detail || 'Invalid or expired OTP. Please try again.');
-        return;
-      }
-      if (data.access) {
-        localStorage.setItem('rentozi_token', data.access);
-        if (data.refresh) localStorage.setItem('rentozi_refresh', data.refresh);
-      }
+      const res = await verifyRegistrationEmail(form.email.trim().toLowerCase(), code);
+      setVerifiedUser(res.user);
       setStep('success');
-    } catch {
-      setOtpError('Network error. Please try again.');
+    } catch (err: any) {
+      setOtpError(err.message || 'Invalid or expired OTP. Please try again.');
     } finally {
       setIsVerifying(false);
     }
@@ -201,28 +168,25 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
     setIsResending(true);
     setOtpError('');
     try {
-      await fetch('/api/auth/resend-otp/', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: form.email.trim().toLowerCase() }),
-      });
+      await resendRegistrationOtp(form.email.trim().toLowerCase());
       setOtpDigits(['', '', '', '', '', '']);
-    } catch {
-      setOtpError('Could not resend OTP. Please try again.');
+    } catch (err: any) {
+      setOtpError(err.message || 'Could not resend OTP.');
     } finally {
       setIsResending(false);
     }
   };
 
   const handleSuccess = () => {
-    onAuthSuccess(form.email.trim().toLowerCase());
+    if (verifiedUser) {
+      onAuthSuccess(verifiedUser);
+    }
     onClose();
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/85 backdrop-blur-md">
       <div className="relative w-full max-w-md bg-[#0F141C] border border-white/10 rounded-3xl shadow-2xl overflow-hidden max-h-[95vh] overflow-y-auto">
-        {/* Close */}
         <button
           onClick={onClose}
           className="absolute top-4 right-4 p-2 rounded-full bg-white/5 border border-white/10 text-slate-400 hover:text-white cursor-pointer z-10 transition-colors"
@@ -231,7 +195,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
         </button>
 
         <div className="p-6 sm:p-8 space-y-5">
-          {/* Logo & Title */}
           <div className="text-center space-y-2">
             <div className="w-12 h-12 rounded-2xl bg-[#C8FF00]/10 border border-[#C8FF00]/30 flex items-center justify-center mx-auto">
               <span className="font-extrabold text-2xl text-[#C8FF00]">R</span>
@@ -241,17 +204,15 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
             </h2>
             <p className="text-xs text-slate-400">
               {step === 'otp'
-                ? `A 6-digit code was sent to ${form.email}`
+                ? `A 6-digit verification code was sent to ${form.email}`
                 : step === 'success'
-                ? 'Your university account is ready.'
+                ? 'Your university account is verified and active.'
                 : 'Join RENTOZI with your university .ac.in email.'}
             </p>
           </div>
 
-          {/* STEP: REGISTRATION FORM */}
           {step === 'form' && (
             <form onSubmit={handleSubmitForm} className="space-y-4">
-              {/* Full Name */}
               <div>
                 <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">Full Name *</label>
                 <div className="relative">
@@ -270,7 +231,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 {errors.fullName && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.fullName}</p>}
               </div>
 
-              {/* College Email */}
               <div>
                 <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">College Email (.ac.in) *</label>
                 <div className="relative">
@@ -289,7 +249,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 {errors.email && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.email}</p>}
               </div>
 
-              {/* Enrollment Number */}
               <div>
                 <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">Enrollment Number *</label>
                 <div className="relative">
@@ -308,7 +267,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 {errors.enrollmentNumber && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.enrollmentNumber}</p>}
               </div>
 
-              {/* GIA Number */}
               <div>
                 <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">GR No. *</label>
                 <div className="relative">
@@ -317,17 +275,16 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                     type="text"
                     required
                     placeholder="e.g. GR2024XXXXX"
-                    value={form.giaNumber}
-                    onChange={(e) => updateField('giaNumber', e.target.value)}
+                    value={form.grNumber}
+                    onChange={(e) => updateField('grNumber', e.target.value)}
                     className={`w-full pl-10 pr-4 py-3 rounded-xl bg-white/5 border text-xs text-white placeholder-slate-500 focus:outline-none transition-colors ${
-                      errors.giaNumber ? 'border-rose-500' : 'border-white/10 focus:border-[#C8FF00]'
+                      errors.grNumber ? 'border-rose-500' : 'border-white/10 focus:border-[#C8FF00]'
                     }`}
                   />
                 </div>
-                {errors.giaNumber && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.giaNumber}</p>}
+                {errors.grNumber && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.grNumber}</p>}
               </div>
 
-              {/* Password */}
               <div>
                 <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">Password *</label>
                 <div className="relative">
@@ -353,7 +310,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 {errors.password && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.password}</p>}
               </div>
 
-              {/* Confirm Password */}
               <div>
                 <label className="block text-[11px] uppercase font-bold text-slate-300 mb-1.5">Confirm Password *</label>
                 <div className="relative">
@@ -379,14 +335,12 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 {errors.confirmPassword && <p className="text-[11px] text-rose-400 font-semibold mt-1">{errors.confirmPassword}</p>}
               </div>
 
-              {/* General Error */}
               {errors.general && (
                 <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-400 font-semibold">
                   {errors.general}
                 </div>
               )}
 
-              {/* Submit */}
               <button
                 type="submit"
                 disabled={isLoading}
@@ -399,7 +353,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 )}
               </button>
 
-              {/* Switch to Sign In */}
               <p className="text-center text-xs text-slate-400">
                 Already have an account?{' '}
                 <button
@@ -413,7 +366,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
             </form>
           )}
 
-          {/* STEP: OTP VERIFICATION */}
           {step === 'otp' && (
             <form onSubmit={handleVerifyOtp} className="space-y-5">
               <div className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-full bg-[#C8FF00]/10 border border-[#C8FF00]/20 w-fit mx-auto">
@@ -421,7 +373,6 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
                 <span className="text-xs font-mono font-bold text-[#C8FF00]">Code sent to {form.email}</span>
               </div>
 
-              {/* 6-digit OTP boxes */}
               <div className="flex justify-center gap-2">
                 {otpDigits.map((digit, idx) => (
                   <input
@@ -477,14 +428,13 @@ export const RegisterModal: React.FC<RegisterModalProps> = ({
             </form>
           )}
 
-          {/* STEP: SUCCESS */}
           {step === 'success' && (
             <div className="py-4 text-center space-y-4">
               <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-9 h-9 text-emerald-400" />
               </div>
               <div>
-                <h3 className="text-lg font-extrabold text-white mb-1">Account Created!</h3>
+                <h3 className="text-lg font-extrabold text-white mb-1">Account Verified!</h3>
                 <p className="text-xs text-slate-300">
                   Welcome to RENTOZI,{' '}
                   <span className="text-[#C8FF00] font-bold">{form.fullName}</span>.

@@ -27,6 +27,7 @@ import {
   returnGadget,
   returnDepositOwner, 
   confirmDepositRenter, 
+  refundPayment,
   reportProblem 
 } from '../api/client';
 
@@ -85,6 +86,7 @@ export const PickupVerificationModal: React.FC<PickupVerificationModalProps> = (
   const [disputeReason, setDisputeReason] = useState('');
   const [isSubmittingDispute, setIsSubmittingDispute] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [refundError, setRefundError] = useState<string | null>(null);
 
   // Live Rental Timer Calculation
   // Determine if rental is currently in progress or overdue
@@ -130,10 +132,24 @@ export const PickupVerificationModal: React.FC<PickupVerificationModalProps> = (
   const isWithin3Hours = isRentalLive && !isOverdue && remainingMs <= 3 * 3600 * 1000 && remainingMs > 30 * 60 * 1000;
   const isWithin30Mins = isRentalLive && !isOverdue && remainingMs <= 30 * 60 * 1000;
 
-  // University ID Card Upload Simulator
+  const validateImageUpload = (file: File): boolean => {
+    const allowed = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp'];
+    if (!allowed.includes(file.type.toLowerCase())) {
+      setRefundError('Only PNG, JPEG, or WebP images are allowed.');
+      return false;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setRefundError('Image file size must be 2 MB or less.');
+      return false;
+    }
+    setRefundError(null);
+    return true;
+  };
+
+  // University ID Card Upload Handler
   const handleUploadIdCard = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (file && validateImageUpload(file)) {
       setIsUploadingId(true);
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -154,7 +170,7 @@ export const PickupVerificationModal: React.FC<PickupVerificationModalProps> = (
   // Photo Upload Handler (Pickup)
   const handleAddPickupPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (file && validateImageUpload(file)) {
       const reader = new FileReader();
       reader.onload = (event) => {
         const url = event.target?.result as string;
@@ -167,7 +183,7 @@ export const PickupVerificationModal: React.FC<PickupVerificationModalProps> = (
   // Photo Upload Handler (Return)
   const handleAddReturnPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
+    if (file && validateImageUpload(file)) {
       const reader = new FileReader();
       reader.onload = (event) => {
         const url = event.target?.result as string;
@@ -237,24 +253,25 @@ export const PickupVerificationModal: React.FC<PickupVerificationModalProps> = (
     }
   };
 
-  // Owner taps "I've Refunded the Deposit"
+  // Owner taps "I've Refunded the Deposit" / "Process Razorpay Deposit Refund"
   const handleOwnerReturnDeposit = async () => {
     setActionLoading(true);
+    setRefundError(null);
     try {
-      const res = await returnDepositOwner(order.orderId);
+      const res =
+        order.paymentMethod === 'RAZORPAY' || order.payment?.method === 'RAZORPAY' || order.latestPayment
+          ? await refundPayment({
+              orderId: order.orderId,
+              reason: 'Security deposit refund after mutual return confirmation',
+            })
+          : await returnDepositOwner(order.orderId);
       setActionLoading(false);
       onOrderUpdated(res.order);
-    } catch (e) {
-      console.warn('Backend deposit return failed, falling back:', e);
-      const updated: RentalOrder = {
-        ...order,
-        ownerDepositReturned: true,
-        ownerDepositReturnedAt: new Date().toISOString(),
-        depositStatus: 'REFUND_PENDING_CONFIRMATION',
-        status: 'DEPOSIT_REFUND_PENDING_CONFIRMATION',
-      };
+    } catch (e: any) {
       setActionLoading(false);
-      onOrderUpdated(updated);
+      setRefundError(
+        e?.message || 'Unable to process security deposit refund with the backend. Deposit was not marked returned.'
+      );
     }
   };
 
@@ -762,6 +779,11 @@ export const PickupVerificationModal: React.FC<PickupVerificationModalProps> = (
                     <span>{order.renterDepositReceived ? "✓ Deposit Received" : "Confirm Deposit Received"}</span>
                   </button>
                 </div>
+                {refundError && (
+                  <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-lg p-2">
+                    {refundError}
+                  </p>
+                )}
               </div>
 
             </div>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ArrowRight } from 'lucide-react';
 import { ItemCategory } from '../types';
+import { resolvePublicAsset } from '../api/client';
 
 interface CategoriesProps {
   selectedCategory: string;
@@ -88,7 +89,7 @@ export const Categories: React.FC<CategoriesProps> = ({
                   }`} />
                   
                   <img
-                    src={card.imageSrc}
+                    src={resolvePublicAsset(card.imageSrc)}
                     alt={card.title}
                     className="relative z-10 w-full h-full object-contain filter drop-shadow-[0_10px_16px_rgba(0,0,0,0.6)] group-hover:scale-105 group-hover:-translate-y-1 transition-all duration-300"
                   />

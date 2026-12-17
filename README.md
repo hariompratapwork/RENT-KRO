@@ -1,117 +1,65 @@
-# Rentozi Deployment & Quick-Start Guide
+# RENTOZI / RENT-KRO — Campus Rental Marketplace
 
-**Project Title:** Rentozi: AI-Assisted Smart Campus Peer-to-Peer Rental and Service Marketplace  
-**Institution:** Marwadi University, Faculty of Engineering and Technology, Department of CSE – AI, ML and DS  
-**Student Name:** Hariom Kumar  
-**Enrollment No.:** 92500118322  
-**Division:** 3EN19  
-**Course:** AI-Assisted Web Application Project (Semester 3 – CSE AI/ML)  
+**RENTOZI** is a peer-to-peer campus equipment rental and student services platform built with:
+- **Frontend**: React 18, TypeScript, Vite, Tailwind CSS
+- **Backend**: Python, Django, Django REST Framework, SimpleJWT, Razorpay Python SDK
+- **Database**: SQLite (local development) / PostgreSQL (production via `DATABASE_URL`)
 
 ---
 
-## 🚀 1. Run Locally (Fastest 30-Second Start)
+## Key Capabilities
 
-The web application is built with Vite, React 18, TypeScript, and Tailwind CSS. It is configured to run fully client-side out-of-the-box with rich campus mock data and built-in AI heuristics, requiring zero database setup or API keys.
+- **Campus Catalog & Search**: Browse and filter campus listings across categories, search queries, and availability windows.
+- **Verified `.ac.in` Authentication**: Student registration, 6-digit hashed email OTP verification with expiry and attempt limits, JWT login/refresh/logout, password reset, and college ID card verification workflow (`admin_verify_college_id`).
+- **Listing & Booking Protection**: Owner-only listing editing/deletion, owner-managed `Availability` blackout periods, and transactional overlap detection (`409 Conflict`) preventing double bookings.
+- **Rental Lifecycle & Inspections**: Rental requests (`accept`/`reject`/`cancel`), QR pickup verification, dual handover checklists, live rental timer, return confirmation, dispute reporting (`report-problem`), notifications, favorites, conversations, reviews, and audit logging.
+- **Razorpay Checkout (Test Mode Default)**: Server-computed pricing in integer paise (`Rental Fee + Platform Fee + Security Deposit`), HMAC-SHA256 signature verification, authoritative Razorpay `payment.fetch` status verification, idempotent webhook processing, separate `CommissionRecord` tracking, and `Refund` workflows.
 
+---
+
+## Local Setup
+
+### 1. Backend (Django REST Framework)
 ```bash
-# 1. Navigate to the project directory
-cd rento
+cd backend
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Set DJANGO_DEBUG=True for local SQLite development
+python manage.py migrate
+python manage.py seed_data
+DJANGO_DEBUG=True python manage.py runserver 8000
+```
 
-# 2. Install dependencies (if not already installed)
+### 2. Frontend (React + Vite)
+```bash
+cp .env.example .env
 npm install
-
-# 3. Start the Vite development server
 npm run dev
 ```
 
-Open your browser at:  
-👉 **`http://localhost:5173/`**
-
----
-
-## 🌐 2. Deploy to Vercel (1-Click Deployment - Recommended)
-
-Vercel is the easiest, free way to deploy modern Vite React applications.
-
-### Option A: Via GitHub (Continuous Deployment)
-1. Initialize a git repository if not done:
-   ```bash
-   cd rento
-   git init
-   git add .
-   git commit -m "Initial release of Rentozi AI Campus App"
-   ```
-2. Push to your GitHub account (`https://github.com/<your-username>/rentozi`).
-3. Go to [https://vercel.com](https://vercel.com) and click **"Add New Project"**.
-4. Import your GitHub repository.
-5. In the build settings:
-   - **Framework Preset:** `Vite`
-   - **Root Directory:** `./` (or `rento` if deploying from the root workspace)
-   - **Build Command:** `npm run build`
-   - **Output Directory:** `dist`
-6. Click **Deploy**. Your app will be live with an SSL URL (e.g., `https://rentozi.vercel.app`).
-
-### Option B: Via Vercel CLI (Direct Deploy from Terminal)
+### 3. Build, Lint & Test Commands
 ```bash
-cd rento
-npx vercel
-# Follow the interactive prompts and accept the defaults.
+# Frontend
+npm run lint
+npm run typecheck
+npm run build
+
+# Backend
+cd backend
+venv/bin/python manage.py check
+venv/bin/python manage.py makemigrations --check --dry-run
+venv/bin/python manage.py migrate
+venv/bin/python manage.py test api --verbosity=2
 ```
 
 ---
 
-## ☁️ 3. Deploy to Netlify
+## Documentation Index
 
-1. Build the production package:
-   ```bash
-   cd rento
-   npm run build
-   ```
-2. You can drag and drop the generated `rento/dist` folder directly onto [https://app.netlify.com/drop](https://app.netlify.com/drop).
-3. Or deploy via Netlify CLI:
-   ```bash
-   npx netlify deploy --dir=dist --prod
-   ```
-
----
-
-## 🐍 4. (Optional) Run Django REST API Backend
-
-If you wish to test with the full relational SQLite backend active:
-
-```bash
-cd rento/backend
-
-# Activate virtual environment
-source venv/bin/activate
-
-# Apply migrations
-python manage.py migrate
-
-# Start the Django development server
-python manage.py runserver 8000
-```
-
-The frontend in `rento/` automatically proxies `/api` calls to `http://127.0.0.1:8000`.
-
----
-
-## 📄 5. Project Report Files
-
-The university project report has been fully compiled and formatted according to the Marwadi University template:
-
-- **Official PDF Report:** [`Rentozi_AI_Project_Report.pdf`](file:///Users/hariompratapsingh/Downloads/Almighty/Rentozi_AI_Project_Report.pdf) (13 pages, publication-ready, with institutional headers, Table of Contents, Prompt Engineering cases, diagrams, and high-resolution screenshots).
-- **Source HTML Report:** [`Rentozi_Project_Report.html`](file:///Users/hariompratapsingh/Downloads/Almighty/Rentozi_Project_Report.html)
-- **PDF Generation Script:** [`generate_report_pdf.py`](file:///Users/hariompratapsingh/Downloads/Almighty/generate_report_pdf.py)
-
----
-
-## 💡 6. Key Application Features for Demonstration
-
-1. **RentoAI Campus Co-Pilot:** Click the floating **"Ask RentoAI"** button at the bottom right. Try prompts like:
-   - *"I need a scientific calculator for my calculus exam tomorrow"*
-   - *"Looking for a camera for the cultural fest"*
-   - *"How does the campus security deposit work?"*
-2. **AI Price & Description Assist:** Click **"List Item"** in the navigation header, type an item name like *"Casio FX-991CW Calculator"* or *"Sony DSLR"*, and click **"AI Price & Description Assist"**. The system instantly computes fair campus rental pricing, security deposit, and writes an optimized student-friendly listing description.
-3. **Instant Search & Category Filters:** Explore verified gear across Electronics, Study, Gaming, Photography, and College Essentials.
-4. **Campus Handover Verification:** Experience 6-digit OTP confirmation and Marwadi University student credentials check.
+- **Deployment (Frontend, Backend, PostgreSQL, Storage)**: [DEPLOYMENT.md](./DEPLOYMENT.md)
+- **Security Controls & Hardening**: [SECURITY.md](./SECURITY.md)
+- **Razorpay Integration & Test Mode Setup**: [PAYMENT_SETUP.md](./PAYMENT_SETUP.md)
+- **Backend Environment Template**: [backend/.env.example](./backend/.env.example)
+- **Frontend Environment Template**: [.env.example](./.env.example)
